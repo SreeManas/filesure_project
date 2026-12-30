@@ -23,6 +23,7 @@
   },
   "dependencies": {
     "@fontsource-variable/inter": "^6.0.1",
+    "@vercel/analytics": "^2.0.1",
     "lucide-react": "^1.97.0",
     "papaparse": "^5.7.2",
     "react": "^19.3.1",

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { Analytics } from "@vercel/analytics/react";
 import { Bookmark, Check, ChevronDown, ChevronLeft, ChevronRight, Copy, MapPin, Search, SearchX, SlidersHorizontal, X, ArrowDownUp, type LucideIcon } from "lucide-react";
 import Papa from "papaparse";
 import csv from "../data/companies.csv?raw";
@@ -240,4 +241,9 @@ function App() {
   </>;
 }
 
-createRoot(document.getElementById("root")!).render(<App/>);
+createRoot(document.getElementById("root")!).render(
+  <>
+    <App />
+    <Analytics />
+  </>
+);
