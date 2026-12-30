@@ -22,8 +22,13 @@ const sortOptions = ["Relevance", "Name A–Z", "Newest first", "Oldest first", 
 const emptyMessages = {
   too_broad: ["Add a company name", "Include a distinctive word before the legal suffix, or enter a CIN."],
   too_long: ["Search is too long", "Shorten your search to 256 characters or fewer."],
-  no_match: ["No companies found", "Check the spelling, try a former name or enter part of the CIN."],
+  no_match: ["No companies found", "Check the spelling, use fewer words, try the company’s old name or enter its company number (CIN)."],
 };
+
+function queryPreview(query: string) {
+  const characters = Array.from(query.trim().slice(0, 100));
+  return characters.length > 48 ? characters.slice(0, 48).join("") + "…" : characters.join("");
+}
 
 function Dropdown({ label, icon: Icon, value, values, change, placeholder }: {
   label: string; icon: LucideIcon; value: string; values: string[];
@@ -148,14 +153,21 @@ function App() {
   const invalid = response.reason === "too_broad" || response.reason === "too_long";
   const emptySaved = savedOnly && !saved.length && !invalid;
   // Only run a second search when an empty filtered view needs an explanation.
-  const excluded = filtered && !results.length && !invalid && !emptySaved &&
-    search(query).results.some(hit => !savedOnly || saved.includes(hit.company.company_number));
+  const excluded = filtered && !results.length && !invalid && !emptySaved
+    ? search(query).results.filter(hit => !savedOnly || saved.includes(hit.company.company_number)).length
+    : 0;
   const [title, hint] = emptySaved ? ["No saved companies yet", "Use the bookmark beside a company to save it on this device."]
-    : excluded ? ["Filters excluded all matches", "Clear the filters to see matching companies across all states and statuses."]
+    : excluded ? [`Filters hide ${excluded} ${excluded === 1 ? "match" : "matches"}`, "Clear the filters to see results across all states and statuses."]
     : emptyMessages[response.reason ?? "no_match"];
 
   function clearFilters() {
     setState(""); setStatus(""); setPage(1);
+  }
+  function tryExample(example: string) {
+    setSavedOnly(false);
+    clearFilters();
+    setQuery(example);
+    input.current?.focus();
   }
   function recover() {
     if (emptySaved) { setSavedOnly(false); reset(); }
@@ -231,10 +243,18 @@ function App() {
           </div>}
         </> : <div className="empty" role="status">
           <SearchX size={34} className="mx-auto mb-4 text-blue-600"/>
-          <h2>{title}</h2><p>{hint}</p>
+          <h2>{title}{!emptySaved && !invalid && query.trim() && <> for “<bdi>{queryPreview(query)}</bdi>”</>}</h2>
+          {invalid && <div className="query-preview">“<bdi>{queryPreview(query)}</bdi>”</div>}
+          <p>{hint}</p>
           <button className="link" onClick={recover}>
             {emptySaved ? "Browse companies" : excluded ? "Clear filters" : "Edit search"}
           </button>
+          {!emptySaved && !excluded && <div className="examples">
+            <span>{savedOnly || filtered ? "Try a search across all companies" : "Try an example"}</span>
+            {["Manthan Logistics", "Bluepeak Infra"].map(example =>
+              <button key={example} onClick={() => tryExample(example)}>{example}</button>
+            )}
+          </div>}
         </div>}
       </section>
     </main>

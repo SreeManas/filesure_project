@@ -69,6 +69,15 @@ kbd { border: 1px solid #dae1eb; font: 14px "Inter Variable"; padding: 2px 8px; 
 .pagination button { background: white; border: 1px solid #dce3ed; border-radius: 7px; padding: 8px; }
 .empty { text-align: center; padding: 56px 20px; }
 .empty h2 { font-size: 19px; font-weight: 640; }
+.empty h2, .query-preview { overflow-wrap: anywhere; max-width: 48ch; margin-inline: auto; }
+.query-preview { margin-top: 8px; color: #40516a; font-size: 14px; }
+.examples { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; margin-top: 20px; color: #566982; font-size: 13px; }
+.examples button { min-height: 44px; padding: 0 12px; background: #eff6ff; color: #205ad7; font-weight: 550; border-radius: 8px; }
+.examples button:hover { background: #dcecff; }
+@media (max-width: 600px) {
+  .empty { padding: 32px 14px; }
+  .examples span { width: 100%; }
+}
 .empty p { margin: 8px auto 18px; max-width: 44ch; font-size: 14px; color: #566982; }
 @media(max-width: 1150px) {
   .skyline { width: 49vw; right: -1%; }
