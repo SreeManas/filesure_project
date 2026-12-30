@@ -41,9 +41,9 @@ export function matchName(query: Name, name: Name) {
   if (name.compact.startsWith(query.compact)) return "prefix";
   if (name.compact.includes(query.compact)) return "partial";
 
-  const wordMatch = matchWords(query.words, name.words);
+  const wordMatch = matchTyping(query.words, name.words);
   if (wordMatch) return wordMatch;
-  if (query.compact.length >= 4 && (oneEditApart(query.compact, name.compact) ||
+  if (query.words.at(-1)!.length >= 5 && (oneEditApart(query.compact, name.compact) ||
       oneEditApart(query.compact, name.core))) return "approximate";
 }
 
@@ -55,7 +55,30 @@ export function matchesCore(query: Name, name: Name, approximate: boolean) {
       matchWords(query.coreWords, name.coreWords) === "approximate");
 }
 
-function matchWords(query: string[], words: string[]) {
+function matchTyping(query: string[], words: string[]) {
+  const last = query[query.length - 1];
+  const earlier = query.slice(0, -1);
+  let approximate = false;
+
+  // Reserve a distinct company word for the unfinished token. Prefer a
+  // literal assignment if more than one word could complete the prefix.
+  for (const [i, word] of words.entries()) {
+    const literal = word.startsWith(last);
+    if (!literal) {
+      if (last.length < 5) continue;
+      // An insertion or deletion changes the length of the matching prefix.
+      const close = [last.length, last.length - 1, last.length + 1].some(length =>
+        length <= word.length && oneEditApart(last, word.slice(0, length)));
+      if (!close) continue;
+    }
+    const rest = matchWords(earlier, words.filter((_, j) => j !== i), literal ? 2 : 1);
+    if (rest === "words" && literal) return "words";
+    if (rest) approximate = true;
+  }
+  if (approximate) return "approximate";
+}
+
+function matchWords(query: string[], words: string[], maxTypos = 2) {
   // Consume each word once, reserving exact matches before trying typos.
   const remaining = [...words];
   const missing = query.filter(word => {
@@ -65,7 +88,7 @@ function matchWords(query: string[], words: string[]) {
     return false;
   });
   if (!missing.length) return "words";
-  if (missing.length > 2 || missing.some(word => word.length < 4)) return;
+  if (missing.length > maxTypos || missing.some(word => word.length < 4)) return;
   // Two typos must match different words, even if both could match the same one.
   const [first, second] = missing;
   const matches = remaining.some((word, i) => oneEditApart(first, word) &&

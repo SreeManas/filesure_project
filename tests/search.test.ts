@@ -279,3 +279,43 @@ describe("status tie-breaks and response reasons", () => {
     expect(runSearch("  ").reason).toBeNull();
   });
 });
+
+describe("search while typing", () => {
+  it("keeps every keystroke nonempty and finds all seven registrations from manthen lo", () => {
+    const text = "manthen logistiks";
+    const expected = companies.filter(c => c.name.startsWith("Manthan Logistics"));
+    expect(expected).toHaveLength(7);
+    for (let length = 1; length <= text.length; length++) {
+      const query = text.slice(0, length);
+      const hits = search(query);
+      expect(hits.length, query).toBeGreaterThan(0);
+      if (query.startsWith("manthen lo")) {
+        for (const company of expected) {
+          expect(hits.find(h => h.company === company)?.match?.kind, query).toBe("approximate");
+        }
+      }
+    }
+  });
+
+  it("allows an exact one-letter prefix but waits for five letters to correct it", () => {
+    expect(search("manthen l").find(h => h.company.company_number === cin)?.match?.kind)
+      .toBe("approximate");
+    expect(search("manthen logx")).toEqual([]);
+    for (const query of ["manthen logix", "manthen logsi", "manthen logst", "manthen loggi"]) {
+      expect(search(query).find(h => h.company.company_number === cin)?.match?.kind, query)
+        .toBe("approximate");
+    }
+    expect(search("manxxan l")).toEqual([]);
+    expect(search("xqzv")).toEqual([]);
+    expect(runSearch("private limited")).toEqual({ results: [], reason: "too_broad" });
+  });
+
+  it("ranks exact and literal prefix matches above corrected prefixes", () => {
+    const fixture = createSearch(["Manthan Logistics", "Manthen Logis", "Manthen Logistics"]
+      .map((name, i) => ({ ...companies[i], name, old_name: "" })));
+    expect(fixture("manthen logis").results.map(h => h.match?.kind))
+      .toEqual(["exact", "prefix", "approximate"]);
+    expect(search("harbourlx tra").find(h => h.company.company_number === "U98736TG2000PTC157129")?.match)
+      .toMatchObject({ field: "old_name", kind: "approximate" });
+  });
+});
