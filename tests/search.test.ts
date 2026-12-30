@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import Papa from "papaparse";
 import { describe, expect, it } from "vitest";
 import { createSearch, type Company } from "../src/search";
-import { oneEditApart } from "../src/search/matching";
+import { damerauLevenshtein, oneEditApart } from "../src/search/matching";
 
 const csv = readFileSync(new URL("../data/companies.csv", import.meta.url), "utf8");
 const { data: companies, errors } = Papa.parse<Company>(csv, {
@@ -190,7 +190,7 @@ describe("adversarial review", () => {
     expect(search("harbourly trading")[1].match?.field).toBe("old_name");
   });
 
-  it("allows two distinct misspelled words but not two edits in one word", () => {
+  it("allows two distinct misspelled words but not two edits in a seven-letter word", () => {
     const hits = search("manthen logistiks");
     expect(hits.map(h => h.company)).toEqual(search("manthan logistics").map(h => h.company));
     expect(hits.every(h => h.match?.kind === "approximate")).toBe(true);
@@ -327,5 +327,63 @@ describe("search while typing", () => {
       .toEqual(["exact", "prefix", "approximate"]);
     expect(search("harbourlx tra").find(h => h.company.company_number === "U98736TG2000PTC157129")?.match)
       .toMatchObject({ field: "old_name", kind: "approximate" });
+  });
+});
+
+describe("two edits in a complete word", () => {
+  it("keeps only the seven literal Manthan Logistics prefixes for manthanlo", () => {
+    const hits = search("manthanlo");
+    expect(hits).toHaveLength(7);
+    expect(hits.map(h => h.company)).toEqual(search("manthan logistics").map(h => h.company));
+    expect(hits.every(h => h.match?.kind === "prefix")).toBe(true);
+  });
+
+  it("keeps one-edit hits and uses two-edit fallbacks when filters exclude the prefix", () => {
+    const fixture = createSearch(["Healthcare India", "Helthcare", "Helthcre"].map((name, i) => ({
+      ...companies[i], name, old_name: "", state: i === 0 ? "Delhi" : "Gujarat",
+    })));
+    expect(fixture("healthcare").results.map(h => h.company.name))
+      .toEqual(["Healthcare India", "Helthcare"]);
+    expect(fixture("healthcare", { state: "Gujarat" }).results.map(h => h.company.name))
+      .toEqual(["Helthcare", "Helthcre"]);
+  });
+
+  it.each([
+    ["udayan helthcre", "udayan healthcare", 5],
+    ["manthan logistix", "manthan logistics", 7],
+  ] as const)("finds the same registrations for %s as the correct spelling", (query, correct, count) => {
+    const hits = search(query);
+    expect(hits).toHaveLength(count);
+    expect(hits.map(h => h.company)).toEqual(search(correct).map(h => h.company));
+    expect(hits.every(h => h.match?.kind === "approximate")).toBe(true);
+  });
+
+  it("ranks manthan logistix below a one-edit complete word even when a shorter prefix is close", () => {
+    const fixture = createSearch([
+      { ...companies[0], name: "Manthan Logistics", old_name: "", status: "Active" },
+      { ...companies[1], name: "Manthan Logistiz India", old_name: "", status: "Strike Off" },
+    ]);
+    const hits = fixture("manthan logistix").results;
+    expect(hits[0].company.name).toBe("Manthan Logistiz India");
+    expect(hits[0].score).toBeGreaterThan(hits[1].score);
+  });
+
+  it("supports adjacent swaps and overlapping edits in either direction", () => {
+    for (const [a, b, distance] of [
+      ["", "abc", 3], ["same", "same", 0], ["ab", "ba", 1],
+      ["ca", "abc", 2], ["helthcre", "healthcare", 2], ["logistix", "logistics", 2],
+    ] as const) {
+      expect(damerauLevenshtein(a, b)).toBe(distance);
+      expect(damerauLevenshtein(b, a)).toBe(distance);
+    }
+  });
+
+  it("allows two edits earlier, but never against an unfinished prefix", () => {
+    expect(search("helthcre udayan")).toHaveLength(5);
+    expect(search("manxxan l")).toEqual([]);
+    const fixture = createSearch([{ ...companies[0], name: "Udayan Healthcareplus", old_name: "" }]);
+    expect(fixture("udayan helthcre").results).toEqual([]);
+    expect(fixture("udayan helthcare").results[0].match?.kind).toBe("approximate");
+    expect(search("udayan helthcrx")).toEqual([]);
   });
 });

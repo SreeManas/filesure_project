@@ -41,61 +41,108 @@ export function matchName(query: Name, name: Name) {
   if (name.compact.startsWith(query.compact)) return "prefix";
   if (name.compact.includes(query.compact)) return "partial";
 
-  const wordMatch = matchTyping(query.words, name.words);
-  if (wordMatch) return wordMatch;
+  const wordMatch = matchWords(query.words, name.words, true);
+  if (wordMatch && wordMatch !== "twoEdit") return wordMatch;
   if (query.words.at(-1)!.length >= 5 && (oneEditApart(query.compact, name.compact) ||
       oneEditApart(query.compact, name.core))) return "approximate";
+  return wordMatch;
 }
 
-export function matchesCore(query: Name, name: Name, approximate: boolean) {
+export function matchesCore(query: Name, name: Name, tier: ReturnType<typeof matchName>) {
   if (query.core === name.core) return true;
-  if (!approximate) return false;
+  if (tier !== "approximate" && tier !== "twoEdit") return false;
   return oneEditApart(query.core, name.core) ||
     (query.coreWords.length === name.coreWords.length &&
-      matchWords(query.coreWords, name.coreWords) === "approximate");
+      matchWords(query.coreWords, name.coreWords) !== undefined);
 }
 
-function matchTyping(query: string[], words: string[]) {
-  const last = query[query.length - 1];
-  const earlier = query.slice(0, -1);
-  let approximate = false;
+// Unrestricted Damerau–Levenshtein. The extra border represents a missing
+// previous occurrence when looking up the cost of a transposition.
+export function damerauLevenshtein(a: string, b: string): number {
+  const limit = a.length + b.length;
+  const d = Array.from({ length: a.length + 2 }, () => Array<number>(b.length + 2).fill(limit));
+  for (let i = 0; i <= a.length; i++) d[i + 1][1] = i;
+  for (let j = 0; j <= b.length; j++) d[1][j + 1] = j;
 
-  // Reserve a distinct company word for the unfinished token. Prefer a
-  // literal assignment if more than one word could complete the prefix.
-  for (const [i, word] of words.entries()) {
-    const literal = word.startsWith(last);
-    if (!literal && last.length < 5) {
-      // Four letters can correct a complete word, never a shortened prefix.
-      if (last.length < 4 || !oneEditApart(last, word)) continue;
-    } else if (!literal) {
-      // An insertion or deletion changes the length of the matching prefix.
-      const close = [last.length, last.length - 1, last.length + 1].some(length =>
-        length <= word.length && oneEditApart(last, word.slice(0, length)));
-      if (!close) continue;
+  const lastRow = new Map<string, number>();
+  for (let i = 1; i <= a.length; i++) {
+    let lastColumn = 0;
+    for (let j = 1; j <= b.length; j++) {
+      const row = lastRow.get(b[j - 1]) ?? 0;
+      const col = lastColumn;
+      const same = a[i - 1] === b[j - 1];
+      if (same) lastColumn = j;
+      d[i + 1][j + 1] = Math.min(
+        d[i][j] + (same ? 0 : 1),
+        d[i][j + 1] + 1,
+        d[i + 1][j] + 1,
+        d[row][col] + (i - row - 1) + 1 + (j - col - 1),
+      );
     }
-    const rest = matchWords(earlier, words.filter((_, j) => j !== i), literal ? 2 : 1);
-    if (rest === "words" && literal) return "words";
-    if (rest) approximate = true;
+    lastRow.set(a[i - 1], i);
   }
-  if (approximate) return "approximate";
+  return d[a.length + 1][b.length + 1];
 }
 
-function matchWords(query: string[], words: string[], maxTypos = 2) {
-  // Consume each word once, reserving exact matches before trying typos.
+export function twoEditsApart(typed: string, word: string) {
+  if (typed.length < 8 || Math.abs(typed.length - word.length) > 2) return false;
+  // Each character absent from the other word costs at least one edit.
+  // Reject unrelated pairs before allocating a distance matrix.
+  let absent = 0;
+  for (const letter of typed) {
+    if (!word.includes(letter) && ++absent > 2) return false;
+  }
+  return damerauLevenshtein(typed, word) === 2;
+}
+
+function wordCost(typed: string, word: string, allowPrefix: boolean) {
+  if (typed === word || (allowPrefix && word.startsWith(typed))) return 0;
+  if (typed.length < 4) return Infinity;
+  if (oneEditApart(typed, word)) return 1;
+  if (twoEditsApart(typed, word)) return 2;
+  if (allowPrefix && typed.length >= 5) {
+    // Only the complete word can use two edits. A prefix may differ by one.
+    for (const length of [typed.length, typed.length - 1, typed.length + 1]) {
+      if (length < word.length && oneEditApart(typed, word.slice(0, length))) return 1;
+    }
+  }
+  return Infinity;
+}
+
+// Pick distinct words and minimize the worst correction, keeping the existing
+// limit of two misspelled tokens. Only the last typed word can be a prefix.
+function matchWords(query: string[], words: string[], allowPrefix = false) {
+  if (query.length > words.length) return;
   const remaining = [...words];
-  const missing = query.filter(word => {
-    const index = remaining.indexOf(word);
-    if (index < 0) return true;
-    remaining.splice(index, 1);
-    return false;
-  });
-  if (!missing.length) return "words";
-  if (missing.length > maxTypos || missing.some(word => word.length < 4)) return;
-  // Two typos must match different words, even if both could match the same one.
-  const [first, second] = missing;
-  const matches = remaining.some((word, i) => oneEditApart(first, word) &&
-    (!second || remaining.some((other, j) => i !== j && oneEditApart(second, other))));
-  if (matches) return "approximate";
+  const missing: string[] = [];
+  const complete = allowPrefix ? query.slice(0, -1) : query;
+  for (const term of complete) {
+    const index = remaining.indexOf(term);
+    if (index < 0) missing.push(term);
+    else remaining.splice(index, 1);
+  }
+  if (missing.length > 2) return;
+  if (allowPrefix) missing.push(query[query.length - 1]);
+
+  function bestCost(index: number, available: string[], typos: number): number {
+    if (index === missing.length) return 0;
+    let best = Infinity;
+    const prefix = allowPrefix && index === missing.length - 1;
+    for (const [i, word] of available.entries()) {
+      const cost = wordCost(missing[index], word, prefix);
+      if (cost >= best || (cost > 0 && typos === 2)) continue;
+      const rest = bestCost(index + 1, available.filter((_, j) => j !== i), typos + Number(cost > 0));
+      best = Math.min(best, Math.max(cost, rest));
+      if (best === 0) break;
+    }
+    return best;
+  }
+
+  switch (bestCost(0, remaining, 0)) {
+    case 0: return "words";
+    case 1: return "approximate";
+    case 2: return "twoEdit";
+  }
 }
 
 export function matchNumber(query: string, number: string) {

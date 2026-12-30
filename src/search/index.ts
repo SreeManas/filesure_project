@@ -11,7 +11,8 @@ export interface Company {
 }
 
 type Field = "company_number" | "name" | "old_name";
-type Kind = NonNullable<ReturnType<typeof matchName>>;
+type Tier = NonNullable<ReturnType<typeof matchName>>;
+type Kind = Exclude<Tier, "twoEdit">;
 type Filters = Partial<Pick<Company, "state" | "status">>;
 
 export interface SearchResult {
@@ -25,7 +26,7 @@ export interface SearchResponse {
   reason: "too_broad" | "too_long" | "no_match" | null;
 }
 
-const points = { exact: 100, prefix: 80, words: 80, partial: 60, approximate: 40 };
+const points = { exact: 100, prefix: 80, words: 80, partial: 60, approximate: 40, twoEdit: 30 };
 const bonus = { company_number: 2, name: 1, old_name: 0 };
 const labels = { company_number: "company number", name: "current name", old_name: "former name" };
 const reasons = {
@@ -33,11 +34,12 @@ const reasons = {
   partial: "Partial match", approximate: "Possible match",
 };
 
-function result(company: Company, field: Field, kind: Kind, coreMatch = false): SearchResult {
+function result(company: Company, field: Field, tier: Tier, coreMatch = false): SearchResult {
+  const kind = tier === "twoEdit" ? "approximate" : tier;
   const value = company[field];
   return {
     company,
-    score: points[kind] + bonus[field] + (coreMatch ? 0.5 : 0),
+    score: points[tier] + bonus[field] + (coreMatch ? 0.5 : 0),
     match: { field, kind, value, explanation: `${reasons[kind]} on ${labels[field]}: ${value}` },
   };
 }
@@ -59,6 +61,7 @@ export function createSearch(companies: readonly Company[]) {
     const digits = /\d/.test(query.compact);
     const numberQuery = text.normalize("NFKC").toUpperCase().replace(/[\s-]/g, "");
     const results: SearchResult[] = [];
+    const twoEditFallbacks: SearchResult[] = [];
 
     for (const { company, current, former, number } of index) {
       if (filters.state && company.state !== filters.state) continue;
@@ -79,11 +82,17 @@ export function createSearch(companies: readonly Company[]) {
       }
       const currentKind = matchName(query, current);
       const formerKind = former && matchName(query, former);
-      if (former && formerKind && (!currentKind || points[formerKind] > points[currentKind])) {
-        results.push(result(company, "old_name", formerKind, matchesCore(query, former, formerKind === "approximate")));
-      } else if (currentKind) {
-        results.push(result(company, "name", currentKind, matchesCore(query, current, currentKind === "approximate")));
-      }
+      const useFormer = formerKind && (!currentKind || points[formerKind] > points[currentKind]);
+      const tier = useFormer ? formerKind : currentKind;
+      const name = useFormer ? former : current;
+      if (!tier || !name) continue;
+      const target = tier === "twoEdit" ? twoEditFallbacks : results;
+      target.push(result(company, useFormer ? "old_name" : "name", tier, matchesCore(query, name, tier)));
+    }
+    // Resolve fallbacks after filtering so the decision is independent of CSV order.
+    if (twoEditFallbacks.length && !results.some(({ match }) =>
+      match?.kind === "prefix" || match?.kind === "exact")) {
+      results.push(...twoEditFallbacks);
     }
     results.sort((a, b) => b.score - a.score ||
       Number(b.company.status === "Active") - Number(a.company.status === "Active") ||

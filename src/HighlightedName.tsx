@@ -1,4 +1,4 @@
-import { normalizeName, oneEditApart, prepareName } from "./search/matching";
+import { normalizeName, oneEditApart, prepareName, twoEditsApart } from "./search/matching";
 
 // Match on normalized words, but render slices of the original registered spelling.
 export function HighlightedName({ name, query, approximate }: {
@@ -29,7 +29,7 @@ export function HighlightedName({ name, query, approximate }: {
       return [part.slice(0, left), <mark key={i}>{part.slice(left, right)}</mark>, part.slice(right)];
     }
     const matched = closeFull || (closeCore && from < core.length) ||
-      target.words.some(term => term === word || (approximate && term.length >= 4 && oneEditApart(term, word)));
+      target.words.some(term => term === word || (approximate && term.length >= 4 && (oneEditApart(term, word) || twoEditsApart(term, word))));
     return matched ? <mark key={i}>{part}</mark> : part;
   });
 }
