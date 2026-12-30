@@ -64,8 +64,10 @@ function matchTyping(query: string[], words: string[]) {
   // literal assignment if more than one word could complete the prefix.
   for (const [i, word] of words.entries()) {
     const literal = word.startsWith(last);
-    if (!literal) {
-      if (last.length < 5) continue;
+    if (!literal && last.length < 5) {
+      // Four letters can correct a complete word, never a shortened prefix.
+      if (last.length < 4 || !oneEditApart(last, word)) continue;
+    } else if (!literal) {
       // An insertion or deletion changes the length of the matching prefix.
       const close = [last.length, last.length - 1, last.length + 1].some(length =>
         length <= word.length && oneEditApart(last, word.slice(0, length)));

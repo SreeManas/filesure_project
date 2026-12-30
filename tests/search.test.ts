@@ -281,6 +281,16 @@ describe("status tie-breaks and response reasons", () => {
 });
 
 describe("search while typing", () => {
+  it.each(["bluepek infa", "bluepek infr"])("finds all three Bluepeak Infra companies for %s", query => {
+    const hits = search(query);
+    expect(hits.map(hit => hit.company.name)).toEqual([
+      "Bluepeak Infra Private Limited",
+      "Bluepeak Infra India Private Limited",
+      "Bluepeak Infra India Limited",
+    ]);
+    expect(hits.every(hit => hit.match?.kind === "approximate")).toBe(true);
+  });
+
   it("keeps every keystroke nonempty and finds all seven registrations from manthen lo", () => {
     const text = "manthen logistiks";
     const expected = companies.filter(c => c.name.startsWith("Manthan Logistics"));
